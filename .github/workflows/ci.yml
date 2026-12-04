@@ -182,9 +182,44 @@ jobs:
           test "$code" -eq 1 || { echo "--strict on 8 refusals should exit 1, got $code"; exit 1; }
 
       - name: a missing engine is named, never dropped
+        # logbook#88. This step used to run `hello` through grep and grep -E and
+        # assert `drift` was false. Both engines are on every runner, so nothing
+        # was ever missing, and the assertion was "a portable pattern stays
+        # quiet" again through --json. Making select_engines drop uninstalled
+        # engines left it green.
+        #
+        # Now the missing state is real. A PATH holding only grep hides six of
+        # the ten engines from the installed console script. That is a real
+        # absent binary, where the pytest version monkeypatches shutil.which.
+        # python is still ready because its binary is sys.executable. The
+        # pattern is the README's `\d+%`: the engines that ran disagree (exit 1),
+        # so a dropped engine would change a real finding.
         run: |
-          regexdrift 'hello' --engine grep --engine 'grep -E' --json \
-            | python -c 'import json,sys; d=json.load(sys.stdin); assert d["drift"] is False, d'
+          mkdir -p only-grep
+          ln -sf "$(command -v grep)" only-grep/grep
+          rd=$(command -v regexdrift)
+
+          code=0; env PATH="$PWD/only-grep" "$rd" '\d+%' > out.txt || code=$?
+          cat out.txt
+          test "$code" -eq 1 || { echo "expected exit 1 (drift among the four that ran), got $code"; exit 1; }
+
+          # Count first, so the per-engine lines can't pass over an empty block.
+          # `|| true` because grep -c exits 1 when it counts zero, and under
+          # bash -e that ends the step before the message below is printed.
+          not_run=$(grep -c '^  not run   ' out.txt || true)
+          test "$not_run" -eq 6 || { echo "expected 6 not-run rows, got $not_run"; exit 1; }
+          for engine in sed 'sed -E' gawk mawk node rg; do
+            grep -qxF "  not run   $engine: ${engine%% *} is not on PATH" out.txt \
+              || { echo "$engine was not named as missing"; exit 1; }
+          done
+
+          # The same in --json: named in not_run, and not inside any group.
+          code=0; env PATH="$PWD/only-grep" "$rd" '\d+%' --json > out.json || code=$?
+          test "$code" -eq 1 || { echo "--json: expected exit 1, got $code"; exit 1; }
+          jq -e '[.not_run[].engine] == ["sed", "sed -E", "gawk", "mawk", "node", "rg"]' out.json \
+            || { echo "--json not_run is not the six hidden engines"; exit 1; }
+          jq -e '[.groups[].engines[]] | sort == ["grep", "grep -E", "grep -P", "python"]' out.json \
+            || { echo "--json groups are not exactly the four that ran"; exit 1; }
 
       - name: nothing to compare is exit 2, not exit 0
         run: |

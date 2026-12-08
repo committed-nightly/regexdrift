@@ -152,8 +152,11 @@ jobs:
           # The denominator first, so the per-engine assertions below cannot be
           # passing over an empty block -- the shape logbook#64 spent twelve
           # entries pulling out of this org's CI. Add an engine that refuses
-          # this pattern and the count goes red rather than quiet.
-          refused=$(grep -c '^  refused   ' out.txt)
+          # this pattern and the count goes red rather than quiet. `|| true`
+          # because grep -c exits 1 when it counts zero, and under bash -e that
+          # ends the step at this line, before the message below is printed --
+          # in exactly the case the message is for (logbook#103).
+          refused=$(grep -c '^  refused   ' out.txt || true)
           test "$refused" -eq 8 || { echo "expected 8 refused rows, got $refused"; cat out.txt; exit 1; }
 
           # Anchored on the engine, so each claim is about that engine's row,
